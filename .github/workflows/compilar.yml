@@ -1,42 +1,59 @@
 name: ORDO Android
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/compilar.yml'
+      - 'ORDO-Android-0.0.1.zip'
 permissions:
   contents: read
 jobs:
   build:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
-
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-
-      - uses: android-actions/setup-android@v3
-
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;35.0.0'
+          log-accepted-android-sdk-licenses: 'false'
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.11.1'
-
-      - name: Preparar projeto
+      - name: Validar SDK e projeto
         run: |
+          test -f "$ANDROID_HOME/platforms/android-36/android.jar"
+          test -x "$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          unzip -tq ORDO-Android-0.0.1.zip
           unzip -q ORDO-Android-0.0.1.zip -d ordo-project
-          sdkmanager 'platforms;android-36' 'build-tools;35.0.0'
-
-      - name: Compilar APK experimental
+          test -f ordo-project/settings.gradle.kts
+          gradle --version
+      - name: Compilar APK
         working-directory: ordo-project
-        run: gradle --no-daemon :app:assembleDebug :app:lintDebug
-
+        run: gradle --no-daemon --stacktrace :app:assembleDebug
       - name: Verificar assinatura
         run: |
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose ordo-project/app/build/outputs/apk/debug/app-debug.apk
           cp ordo-project/app/build/outputs/apk/debug/app-debug.apk ORDO-v0.0.1-debug.apk
-
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose ORDO-v0.0.1-debug.apk
+          sha256sum ORDO-v0.0.1-debug.apk > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
           name: ORDO-v0.0.1-APK
-          path: ORDO-v0.0.1-debug.apk
+          path: |
+            ORDO-v0.0.1-debug.apk
+            SHA256SUMS.txt
           if-no-files-found: error
+      - name: Analise estatica
+        working-directory: ordo-project
+        run: gradle --no-daemon --stacktrace :app:lintDebug
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ORDO-relatorio-lint
+          path: ordo-project/app/build/reports/lint-results-debug.*
+          if-no-files-found: ignore
